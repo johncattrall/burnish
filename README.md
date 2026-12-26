@@ -72,9 +72,9 @@ masked) plus your instruction. Your API keys are sent only to the provider they 
 - **Burnish itself collects no data and contains no telemetry or analytics.**
 - With your **own API key** (the default, free), your note content goes **directly from Obsidian to
   the provider you chose**. Burnish operates no server in this mode and never sees your content.
-- Your API key (BYOK) or your Burnish account token (issued at email signup) is stored in this
-  plugin's settings inside your vault (`data.json`). **Obsidian does not encrypt plugin settings** -
-  treat the file accordingly.
+- Burnish uses **Obsidian secret storage** for provider keys and your Burnish account token.
+  Existing credentials move automatically on upgrade. Select a secret or sign in on each device.
+  [Privacy and migration details](PRIVACY.md#local-storage-of-keys)
 - The optional hosted **Burnish** tiers (Free and Pro) process note content transiently on the
   server to proxy the model call and do not retain note content. Full details are in
   [PRIVACY.md](PRIVACY.md).
@@ -119,8 +119,8 @@ Once listed: Settings → Community plugins → Browse → search "Burnish" → 
 1. Open Settings → Burnish.
 2. Choose how to run it:
    - **Burnish** (default) - enter your email and click Start free. No API key needed.
-   - **Bring your own key** - pick Anthropic or an OpenAI-compatible / local endpoint and paste your
-     key (or set a local base URL).
+   - **Bring your own key** - pick Anthropic or an OpenAI-compatible endpoint, then create or
+     select a secret. Set the base URL first. Local servers can use a blank key.
 3. Open a note and run **Burnish: Tidy** from the command palette, the ✨ ribbon icon, or the
    editor right-click menu. Review the diff and Apply.
 
