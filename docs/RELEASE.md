@@ -18,24 +18,26 @@ https://docs.obsidian.md/Plugins/Releasing/Submit+your+plugin and the
 - [x] **Privacy policy** for the hosted tier ([PRIVACY.md](../PRIVACY.md)).
 - [x] Closed-source backend (Burnish Plus proxy) kept separate; the listed plugin is open source.
 
-## Cut a release
+## Cut a release in GitHub
 
-1. Bump the version (updates `manifest.json` + `versions.json`):
-   ```bash
-   npm version patch   # or minor / major
-   ```
-   This runs `version-bump.mjs`. Commit the result.
-2. Verify locally:
-   ```bash
-   npm run build && npm test
-   ```
-3. Push the tag. The version tag **must equal the manifest version, with no `v` prefix**:
-   ```bash
-   git push origin main --tags
-   ```
-4. The `release.yml` workflow builds and creates a GitHub release with `main.js`,
-   `manifest.json`, and `styles.css` attached. (Or attach them manually to a release whose tag
-   matches the manifest version.)
+Go to [Release Obsidian plugin](https://github.com/johncattrall/burnish/actions/workflows/release.yml) and choose **Run workflow** on `main`.
+
+1. Choose **patch** for a fix, **minor** for a feature, or **major** for a breaking change.
+2. Optionally enter release notes for plugin users. The workflow never generates a changelog from commits or pull requests.
+3. For a rehearsal, tick **Preview only** and run the workflow. Check its summary for the version and exact release notes. A preview leaves the repository unchanged.
+4. To publish, start a new run on the same revision with the same choices and notes, leaving **Preview only** unticked.
+
+The workflow calculates the next version from `manifest.json`, updates the version files and runs tests and a production build. After verifying the assets it pushes the version commit and matching tag together and publishes `main.js`, `manifest.json` and `styles.css`.
+
+## Recovering a failed release
+
+If publication fails after the version push, open the **original** run and choose **Re-run jobs → Re-run failed jobs**. A fresh dispatch would calculate another version and is blocked while the previous release is missing.
+
+A rerun rebuilds the same revision and regenerates the notes file from the original inputs. It checks the existing tag against the original run ID, parent commit and expected file tree. It can resume an interrupted upload to an Actions-owned draft. A complete published release is left unchanged.
+
+If the tag does not match or a maintainer owns the draft, inspect it before proceeding. Do not move an existing release tag.
+
+A separate tag push still triggers a build when the tag matches the manifest version exactly, without a leading `v`.
 
 ## First-time directory submission
 
