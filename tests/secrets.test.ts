@@ -118,7 +118,7 @@ test("a synced settings file cannot choose another secret or an Anthropic endpoi
 
 test("hosted signup and sign-out keep tokens out of settings and separate by account", () => {
 	const { settings, store, secrets } = fixture();
-	store.signIn(settings, "new-token");
+	store.beginSignIn(settings).complete("new-token");
 	assert.equal(store.read("hosted", settings), "new-token");
 	assert.doesNotMatch(JSON.stringify(publicSettings(settings)), /new-token|test-token/);
 	settings.hosted.email = "other@example.org";
@@ -127,4 +127,45 @@ test("hosted signup and sign-out keep tokens out of settings and separate by acc
 	store.signOut(settings);
 	assert.equal(store.read("hosted", settings), "");
 	assert.ok(![...secrets.values()].includes("new-token"));
+});
+
+test("retry after rotation keeps the linked secret rather than restoring stale credentials", async () => {
+	const { settings, store, secrets } = fixture();
+	await assert.rejects(store.migrate(settings, async () => { throw new Error("disk full"); }));
+	const id = store.id("anthropic", settings);
+	secrets.set(id, "rotated");
+	await store.migrate(settings, async () => {});
+	assert.equal(store.id("anthropic", settings), id);
+	assert.equal(store.forRequest(settings).anthropic.apiKey, "rotated");
+	assert.equal(secrets.size, 3);
+});
+
+test("a late signup cannot overwrite a newer token or undo sign-out", () => {
+	const { settings, store, secrets } = fixture();
+	const first = store.beginSignIn(settings);
+	const second = store.beginSignIn(settings);
+	assert.equal(second.complete("current"), true);
+	assert.equal(first.complete("stale"), false);
+	assert.equal(store.read("hosted", settings), "current");
+	const pending = store.beginSignIn(settings);
+	store.signOut(settings);
+	assert.equal(pending.complete("late"), false);
+	assert.equal(store.read("hosted", settings), "");
+	assert.ok(![...secrets.values()].some(Boolean));
+});
+
+test("changing email invalidates the pending signup", () => {
+	const { settings, store, secrets } = fixture();
+	const attempt = store.beginSignIn(settings);
+	settings.hosted.email = "someone-else@example.org";
+	assert.equal(attempt.complete("wrong-account"), false);
+	assert.equal(secrets.size, 0);
+});
+
+test("a failed unlink after clearing the token still leaves the account signed out", () => {
+	const { settings, store, host } = fixture();
+	store.beginSignIn(settings).complete("new-token");
+	host.saveLocalStorage = () => { throw new Error("read only"); };
+	assert.throws(() => store.signOut(settings));
+	assert.equal(store.read("hosted", settings), "");
 });
