@@ -14,6 +14,7 @@ import {
 	type Grit,
 	type PromptAction,
 } from "./settings/settings";
+import { BurnishSecrets, publicSettings } from "./settings/secrets";
 import { BurnishSettingTab } from "./settings/SettingsTab";
 import { WhatsNewModal } from "./ui/WhatsNewModal";
 import { makeProvider, defaultModel } from "./providers/factory";
@@ -47,11 +48,17 @@ const WHATS_NEW_ID = "1.1";
 
 export default class BurnishPlugin extends Plugin {
 	settings: BurnishSettings = DEFAULT_SETTINGS;
+	readonly secrets = new BurnishSecrets(this.app);
 	/** True when there was no saved data.json on load (a first-ever install, not an upgrade). */
 	private freshInstall = false;
 
 	async onload() {
-		await this.loadSettings();
+		try {
+			await this.loadSettings();
+		} catch (error) {
+			new Notice("Burnish could not load or migrate settings. Check secret storage and reload the plugin.", 10000);
+			throw error;
+		}
 		this.addSettingTab(new BurnishSettingTab(this.app, this));
 		this.registerCommands();
 		this.registerMenus();
@@ -126,10 +133,11 @@ export default class BurnishPlugin extends Plugin {
 		const data: unknown = await this.loadData();
 		this.freshInstall = data === null || data === undefined;
 		this.settings = normalizeSettings(data as Partial<BurnishSettings> | null);
+		await this.secrets.migrate(this.settings, (clean) => this.saveData(clean));
 	}
 
 	async saveSettings() {
-		await this.saveData(this.settings);
+		await this.saveData(publicSettings(this.settings));
 	}
 
 	/** Re-register commands after the user edits actions in settings. */
@@ -306,7 +314,7 @@ export default class BurnishPlugin extends Plugin {
 			temperature: this.temperatureForRequest(),
 		});
 
-		const provider = makeProvider(this.settings);
+		const provider = makeProvider(this.secrets.forRequest(this.settings));
 
 		const warnings: string[] = [];
 		new DiffModal({
@@ -389,7 +397,7 @@ export default class BurnishPlugin extends Plugin {
 			model: this.modelFor(action, file.path),
 			temperature: this.temperatureForRequest(),
 		});
-		const provider = makeProvider(this.settings);
+		const provider = makeProvider(this.secrets.forRequest(this.settings));
 		const raw = await collect(provider.complete(built.request));
 		return restore(raw.trim(), built.protectMap);
 	}
@@ -559,7 +567,7 @@ export default class BurnishPlugin extends Plugin {
 			const ok = await this.costGuardOk(sources.map((s) => s.content).join("\n"));
 			if (!ok) return;
 		}
-		const provider = makeProvider(this.settings);
+		const provider = makeProvider(this.secrets.forRequest(this.settings));
 		new DiffModal({
 			app: this.app,
 			title: "Burnish: merge & dedupe meeting notes",
@@ -586,7 +594,7 @@ export default class BurnishPlugin extends Plugin {
 			new Notice("Burnish: nothing to diagram.");
 			return;
 		}
-		const provider = makeProvider(this.settings);
+		const provider = makeProvider(this.secrets.forRequest(this.settings));
 		new DiffModal({
 			app: this.app,
 			title: "Burnish: Mermaid diagram",
@@ -612,7 +620,7 @@ export default class BurnishPlugin extends Plugin {
 			new Notice("Burnish: nothing to tabulate.");
 			return;
 		}
-		const provider = makeProvider(this.settings);
+		const provider = makeProvider(this.secrets.forRequest(this.settings));
 		new DiffModal({
 			app: this.app,
 			title: "Burnish: table from prose",
@@ -651,7 +659,7 @@ export default class BurnishPlugin extends Plugin {
 				if (!chosen || chosen.length < 2) return;
 				const entries: MocEntry[] = chosen.map((f) => ({ title: f.basename, path: f.path }));
 				const mocTitle = folder ? `${folder.split("/").pop()} MOC` : "Map of Content";
-				const provider = makeProvider(this.settings);
+				const provider = makeProvider(this.secrets.forRequest(this.settings));
 				new DiffModal({
 					app: this.app,
 					title: "Burnish: Map of Content",
