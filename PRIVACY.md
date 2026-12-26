@@ -41,9 +41,16 @@ enter your email.
 
 ## Local storage of keys
 
-Your API keys and any Burnish account token are stored in this plugin's settings file (`data.json`) inside
-your vault. **Obsidian does not encrypt plugin settings.** Anyone with access to your vault files
-can read them. Treat the file accordingly and do not commit it to source control.
+Burnish stores provider API keys and the Burnish account token in Obsidian secret storage.
+Secret selections are local to each vault and device. Choose a secret or sign in on each device.
+For OpenAI-compatible providers, the selection is specific to the base URL.
+
+On upgrade, Burnish moves existing credentials out of `data.json` after verifying each secret
+and its local reference. If migration fails, Burnish stops loading so you can fix the storage
+problem and retry. Earlier copies in backups or sync history may still contain credentials.
+Rotate any key that may have been exposed.
+
+Other plugin settings and optional note history remain in `data.json`. Keep that file private.
 
 ## Contact
 
