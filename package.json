@@ -31,6 +31,6 @@
     "typescript-eslint": "^8.67.0"
   },
   "dependencies": {
-    "diff": "^9.0.0"
+    "diff": "^10.0.0"
   }
 }
