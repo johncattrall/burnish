@@ -2,6 +2,7 @@ import {
 	App,
 	Notice,
 	PluginSettingTab,
+	SecretComponent,
 	Setting,
 	type SettingDefinition,
 	type SettingDefinitionItem,
@@ -89,8 +90,10 @@ export class BurnishSettingTab extends PluginSettingTab {
 			return;
 		}
 		try {
-			const acct = await signup(h.baseUrl, h.email.trim());
-			h.hostedKey = acct.hostedKey;
+			const email = h.email.trim();
+			const acct = await signup(h.baseUrl, email);
+			if (email !== h.email.trim()) return;
+			this.plugin.secrets.signIn(this.s, acct.hostedKey);
 			h.tier = acct.tier;
 			h.creditsRemaining = acct.creditsRemaining;
 			h.resetsAt = acct.resetsAt;
@@ -105,9 +108,11 @@ export class BurnishSettingTab extends PluginSettingTab {
 
 	private async hostedRefresh(silent = false): Promise<void> {
 		const h = this.s.hosted;
-		if (!h.hostedKey) return;
+		const token = this.plugin.secrets.read("hosted", this.s);
+		if (!token) return;
 		try {
-			const st = await fetchStatus(h.baseUrl, h.hostedKey);
+			const st = await fetchStatus(h.baseUrl, token);
+			if (token !== this.plugin.secrets.read("hosted", this.s)) return;
 			h.tier = st.tier;
 			h.creditsRemaining = st.creditsRemaining;
 			h.resetsAt = st.resetsAt;
@@ -122,7 +127,7 @@ export class BurnishSettingTab extends PluginSettingTab {
 
 	/** Refresh hosted credits in the background when the tab is shown, at most once per window. */
 	private maybeAutoRefreshHosted(): void {
-		if (this.s.provider !== "hosted" || !this.s.hosted.hostedKey) return;
+		if (this.s.provider !== "hosted" || !this.plugin.secrets.read("hosted", this.s)) return;
 		const now = Date.now();
 		if (now - this.lastAutoRefreshAt < 8000) return;
 		this.lastAutoRefreshAt = now;
@@ -131,7 +136,12 @@ export class BurnishSettingTab extends PluginSettingTab {
 
 	private async hostedSignOut(): Promise<void> {
 		const h = this.s.hosted;
-		h.hostedKey = "";
+		try {
+			this.plugin.secrets.signOut(this.s);
+		} catch {
+			new Notice("Burnish could not clear the account token. Check Obsidian secret storage.");
+			return;
+		}
 		h.tier = "";
 		h.creditsRemaining = null;
 		h.resetsAt = "";
@@ -160,6 +170,20 @@ export class BurnishSettingTab extends PluginSettingTab {
 	}
 
 	// ---- provider ---------------------------------------------------------------------
+
+	private keyRow(provider: "anthropic" | "openai"): SettingDefinition {
+		const name = provider === "anthropic" ? "Anthropic API key" : "API key";
+		const desc = provider === "openai"
+			? "Choose a secret for this URL. Leave blank for local servers that need no key."
+			: "Create or choose an Obsidian secret.";
+		return this.row(name, desc, (row) =>
+			row.addComponent((el) =>
+				new SecretComponent(this.app, el)
+					.setValue(this.plugin.secrets.id(provider, this.s))
+					.onChange((id) => this.plugin.secrets.select(provider, this.s, id)),
+			),
+		);
+	}
 
 	private providerGroup(): SettingDefinitionItem {
 		const items: SettingDefinition[] = [];
@@ -193,23 +217,11 @@ export class BurnishSettingTab extends PluginSettingTab {
 		);
 
 		items.push(
-			this.note("Obsidian stores plugin settings unencrypted in your vault. Treat API keys accordingly."),
+			this.note("Keys and account tokens use Obsidian secret storage. Configure them on each device."),
 		);
 
 		if (this.s.provider === "anthropic") {
-			items.push(
-				this.row("Anthropic API key", undefined, (s) =>
-					s.addText((t) =>
-						t
-							.setPlaceholder("sk-ant-…")
-							.setValue(this.s.anthropic.apiKey)
-							.onChange((v) => {
-								this.s.anthropic.apiKey = v.trim();
-								void this.save();
-							}),
-					),
-				),
-			);
+			items.push(this.keyRow("anthropic"));
 			items.push(
 				this.row("Model", undefined, (s) =>
 					s.addText((t) =>
@@ -223,24 +235,19 @@ export class BurnishSettingTab extends PluginSettingTab {
 		} else if (this.s.provider === "openai") {
 			items.push(
 				this.row("Base URL", "OpenAI, OpenRouter, Groq, Ollama, LM Studio, vLLM…", (s) =>
-					s.addText((t) =>
+					s.addText((t) => {
+						const previous = this.s.openai.baseUrl;
+						t.inputEl.addEventListener("change", () => {
+							if (previous !== this.s.openai.baseUrl) this.update();
+						});
 						t.setValue(this.s.openai.baseUrl).onChange((v) => {
 							this.s.openai.baseUrl = v.trim();
 							void this.save();
-						}),
-					),
+						});
+					}),
 				),
 			);
-			items.push(
-				this.row("API key", "Leave blank for local servers that need none.", (s) =>
-					s.addText((t) =>
-						t.setValue(this.s.openai.apiKey).onChange((v) => {
-							this.s.openai.apiKey = v.trim();
-							void this.save();
-						}),
-					),
-				),
-			);
+			items.push(this.keyRow("openai"));
 			items.push(
 				this.row("Model", undefined, (s) =>
 					s.addText((t) =>
@@ -260,7 +267,7 @@ export class BurnishSettingTab extends PluginSettingTab {
 						"Pro ($5/mo or $25/yr): every action - Restructure, Distill, Merge, diagrams, tables, MOC, custom prompts - on stronger models, 500 actions/month.",
 				),
 			);
-			if (!h.hostedKey) {
+			if (!this.plugin.secrets.read("hosted", this.s)) {
 				// Not signed in: email + Start free.
 				items.push(
 					this.note(
