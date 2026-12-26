@@ -150,15 +150,35 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && !inputs.preview
         env:
           VERSION: ${{ steps.release.outputs.version }}
+          BASE: ${{ steps.release.outputs.base }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          remote_git() { git -c credential.helper= -c 'credential.helper=!gh auth git-credential' "$@"; }
+          tag="refs/tags/$VERSION"
+          marker="Burnish-Release-Run: $GITHUB_RUN_ID"
+          git add manifest.json versions.json package.json package-lock.json
+
+          # The original dispatch has the same inputs, SHA and run ID on a retry.
+          existing=$(remote_git ls-remote --refs origin "$tag")
+          if [[ -n "$existing" ]]; then
+            remote_git fetch --no-tags --depth=2 origin "$tag"
+            test "$GITHUB_RUN_ATTEMPT" -gt 1
+            test "$(git log -1 --format=%P FETCH_HEAD)" = "$GITHUB_SHA"
+            test "$(git rev-parse 'FETCH_HEAD^{tree}')" = "$(git write-tree)"
+            git log -1 --format=%B FETCH_HEAD | grep -Fxq "$marker"
+            echo "Verified the existing tag from this run. Resuming publication."
+            exit 0
+          fi
+
+          if [[ "$(gh release view "$BASE" --json isDraft --jq '.isDraft')" != false ]]; then
+            echo "::error::Finish publishing $BASE first. Re-run the original failed release job."
+            exit 1
+          fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add manifest.json versions.json package.json package-lock.json
-          git commit --only -m "Release Burnish $VERSION" -- manifest.json versions.json package.json package-lock.json
+          git commit --only -m "Release Burnish $VERSION" -m "$marker" -- manifest.json versions.json package.json package-lock.json
           git tag "$VERSION"
-          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
-            push --atomic origin HEAD:refs/heads/main "refs/tags/$VERSION"
+          remote_git push --atomic origin HEAD:refs/heads/main "$tag"
 
       # A GITHUB_TOKEN push does not start another tag workflow. Publish in this run.
       - name: Publish GitHub release
@@ -167,5 +187,21 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$VERSION" --verify-tag --title "$VERSION" --notes-file "$RUNNER_TEMP/burnish-notes.md" \
-            main.js manifest.json styles.css >> "$GITHUB_STEP_SUMMARY"
+          notes="$RUNNER_TEMP/burnish-notes.md"
+          assets=(main.js manifest.json styles.css)
+          if state=$(gh release view "$VERSION" --json isDraft,author --jq 'if .isDraft then .author.login else "published" end'); then
+            if [[ "$state" == published ]]; then
+              files=$(gh release view "$VERSION" --json assets --jq '.assets[] | select(.size > 0) | .name')
+              for file in "${assets[@]}"; do grep -Fxq "$file" <<< "$files"; done
+              echo "Burnish $VERSION is already published." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            # Recover an incomplete upload from this workflow without replacing a maintainer's draft.
+            test "$GITHUB_RUN_ATTEMPT" -gt 1
+            test "$state" = 'github-actions[bot]'
+            gh release upload "$VERSION" "${assets[@]}" --clobber
+            gh release edit "$VERSION" --verify-tag --notes-file "$notes" --draft=false >> "$GITHUB_STEP_SUMMARY"
+          else
+            gh release create "$VERSION" --verify-tag --title "$VERSION" --notes-file "$notes" \
+              "${assets[@]}" >> "$GITHUB_STEP_SUMMARY"
+          fi
