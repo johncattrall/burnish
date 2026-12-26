@@ -23,6 +23,7 @@ export function publicSettings(s: BurnishSettings) {
  */
 export class BurnishSecrets {
 	private readonly app: SecretHost;
+	private authGeneration = 0;
 
 	constructor(app: SecretHost) {
 		this.app = app;
@@ -67,11 +68,23 @@ export class BurnishSecrets {
 		this.link(provider, s, id);
 	}
 
-	signIn(s: BurnishSettings, token: string) {
-		this.store("hosted", s, token);
+	/** Only the most recent signup for the current account may install a token. */
+	beginSignIn(s: BurnishSettings) {
+		const generation = ++this.authGeneration;
+		const email = s.hosted.email.trim();
+		const current = () => generation === this.authGeneration && s.hosted.email.trim() === email;
+		return {
+			current,
+			complete: (token: string) => {
+				if (!current()) return false;
+				this.store("hosted", s, token);
+				return true;
+			},
+		};
 	}
 
 	signOut(s: BurnishSettings) {
+		this.authGeneration++;
 		const id = this.id("hosted", s);
 		if (/^burnish-hosted-[a-f0-9]{24}$/.test(id)) {
 			this.app.secretStorage.setSecret(id, "");
@@ -87,7 +100,9 @@ export class BurnishSecrets {
 		try {
 			for (const provider of providers) {
 				const value = legacy[provider];
-				if (value) this.store(provider, s, value);
+				// A previous attempt may already have linked a secret. It can have
+				// been rotated since then, so the local selection takes precedence.
+				if (value && !this.read(provider, s)) this.store(provider, s, value);
 			}
 			await save(publicSettings(s));
 			s.anthropic.apiKey = s.openai.apiKey = s.hosted.hostedKey = "";

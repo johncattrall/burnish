@@ -89,19 +89,20 @@ export class BurnishSettingTab extends PluginSettingTab {
 			new Notice("Enter an email first.");
 			return;
 		}
+		const attempt = this.plugin.secrets.beginSignIn(this.s);
 		try {
-			const email = h.email.trim();
-			const acct = await signup(h.baseUrl, email);
-			if (email !== h.email.trim()) return;
-			this.plugin.secrets.signIn(this.s, acct.hostedKey);
+			const acct = await signup(h.baseUrl, h.email.trim());
+			if (!attempt.complete(acct.hostedKey)) return;
 			h.tier = acct.tier;
 			h.creditsRemaining = acct.creditsRemaining;
 			h.resetsAt = acct.resetsAt;
 			h.upgradeUrl = acct.upgradeUrl ?? "";
 			await this.plugin.saveSettings();
+			if (!attempt.current()) return;
 			new Notice("Burnish Pro: signed up. Free credits are ready.");
 			this.update();
 		} catch (e) {
+			if (!attempt.current()) return;
 			new Notice(`Burnish: ${e instanceof Error ? e.message : String(e)}`);
 		}
 	}
@@ -139,15 +140,24 @@ export class BurnishSettingTab extends PluginSettingTab {
 		try {
 			this.plugin.secrets.signOut(this.s);
 		} catch {
-			new Notice("Burnish could not clear the account token. Check Obsidian secret storage.");
-			return;
+			new Notice("Burnish could not finish sign-out cleanup. Check Obsidian secret storage.");
+			// Clearing the token can succeed even when removing the local reference fails.
+			try {
+				if (this.plugin.secrets.read("hosted", this.s)) return;
+			} catch {
+				return;
+			}
 		}
 		h.tier = "";
 		h.creditsRemaining = null;
 		h.resetsAt = "";
 		h.upgradeUrl = "";
-		await this.plugin.saveSettings();
 		this.update();
+		try {
+			await this.plugin.saveSettings();
+		} catch {
+			new Notice("Signed out, but Burnish could not save the updated account status.");
+		}
 	}
 
 	private openUpgrade(): void {
